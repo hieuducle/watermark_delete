@@ -1,0 +1,4 @@
+logo_width = 59
+logo_height = 57
+margin_right = 68
+margin_bottom = 68

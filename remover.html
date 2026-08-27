@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Watermark Remover</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            text-align: center;
+            background: #1e1e2f;
+            color: #fff;
+            margin: 0;
+            padding: 50px 20px;
+        }
+        .container {
+            max-width: 800px;
+            margin: auto;
+            background: #2a2a40;
+            padding: 30px;
+            border-radius: 12px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        h1 {
+            color: #00d2ff;
+        }
+        input[type="file"] {
+            display: none;
+        }
+        .upload-btn {
+            background: linear-gradient(45deg, #00d2ff, #3a7bd5);
+            padding: 12px 30px;
+            border: none;
+            border-radius: 25px;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            display: inline-block;
+            margin: 20px 0;
+            font-weight: bold;
+            transition: 0.3s;
+        }
+        .upload-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 5px 15px rgba(0, 210, 255, 0.4);
+        }
+        #canvas {
+            max-width: 100%;
+            margin-top: 20px;
+            border-radius: 8px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            display: none;
+        }
+        .controls {
+            margin-top: 20px;
+            display: none;
+        }
+        .download-btn {
+            background: #28a745;
+            padding: 12px 30px;
+            border: none;
+            border-radius: 25px;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>✨ Gemini Watermark Remover ✨</h1>
+        <p>Công cụ xóa logo bằng HTML5 Canvas siêu nhẹ (chạy trực tiếp trên máy bạn, 0 giây chờ đợi).</p>
+        
+        <label for="upload" class="upload-btn">Tải ảnh lên</label>
+        <input type="file" id="upload" accept="image/*">
+        
+        <div>
+            <canvas id="canvas"></canvas>
+        </div>
+
+        <div class="controls" id="controls">
+            <button class="download-btn" id="downloadBtn">Tải ảnh đã xóa logo</button>
+        </div>
+    </div>
+
+    <script>
+        const upload = document.getElementById('upload');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const controls = document.getElementById('controls');
+        const downloadBtn = document.getElementById('downloadBtn');
+
+        upload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = () => {
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+                    
+                    // Vẽ ảnh gốc lên canvas
+                    ctx.drawImage(img, 0, 0);
+
+                    // ==========================================
+                    // THUẬT TOÁN XÓA LOGO GEMINI TỨC THÌ
+                    // ==========================================
+                    // Logo Gemini (hình 2 ngôi sao) thường nằm ở góc dưới cùng bên phải.
+                    // Kích thước vùng chứa logo khoảng 90x90 pixel (có thể thay đổi tùy ảnh).
+                    const logoWidth = 95;
+                    const logoHeight = 95;
+                    const margin = 0; // Sát lề
+                    
+                    const startX = img.width - logoWidth - margin;
+                    const startY = img.height - logoHeight - margin;
+
+                    // Mẹo xóa nhanh: Copy một dải ảnh (patch) mỏng 5px nằm ngây *phía trên* logo, 
+                    // sau đó "kéo giãn" (stretch) nó đè xuống che mất cái logo. 
+                    // Nhìn sẽ hòa lẫn với background rất tốt mà tốn 0 giây xử lý!
+                    ctx.drawImage(
+                        canvas, 
+                        startX, startY - 5, logoWidth, 5, // Vùng nguồn (5px ngay trên logo)
+                        startX, startY, logoWidth, logoHeight // Vùng đích (Kéo giãn che hết logo)
+                    );
+                    
+                    canvas.style.display = 'block';
+                    controls.style.display = 'block';
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // Nút tải ảnh
+        downloadBtn.onclick = () => {
+            const link = document.createElement('a');
+            link.download = 'gemini_no_watermark.png';
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gemini Watermark Remover (Interactive)</title>
+    <style>
+        :root {
+            --bg-color: #0f172a;
+            --glass-bg: rgba(255, 255, 255, 0.05);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --primary: #38bdf8;
+            --primary-hover: #0ea5e9;
+            --danger: #f43f5e;
+            --danger-hover: #e11d48;
+            --text: #f8fafc;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Inter', sans-serif; }
+        body { background-color: var(--bg-color); color: var(--text); padding: 40px 20px; background-image: radial-gradient(circle at 50% -20%, #1e293b, #0f172a); min-height: 100vh; }
+        
+        .container {
+            max-width: 900px; margin: 0 auto; background: var(--glass-bg);
+            backdrop-filter: blur(10px); border: 1px solid var(--glass-border);
+            border-radius: 20px; padding: 30px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+            text-align: center;
+        }
+        
+        h1 { font-size: 1.8rem; margin-bottom: 10px; color: var(--primary); }
+        p { color: #94a3b8; margin-bottom: 20px; font-size: 0.95rem; }
+
+        .drop-zone {
+            border: 2px dashed var(--glass-border); border-radius: 12px;
+            padding: 30px 20px; cursor: pointer; transition: all 0.3s;
+            background: rgba(0, 0, 0, 0.2); margin-bottom: 20px;
+        }
+        .drop-zone:hover { border-color: var(--primary); background: rgba(56, 189, 248, 0.05); }
+
+        #file-input { display: none; }
+        
+        /* Canvas Editor */
+        .editor-section {
+            display: none;
+            margin-top: 20px;
+        }
+        .canvas-container {
+            position: relative;
+            display: inline-block;
+            max-width: 100%;
+            border: 1px solid var(--glass-border);
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            cursor: crosshair;
+        }
+        canvas {
+            display: block;
+            max-width: 100%;
+            height: auto;
+        }
+
+        .controls {
+            margin-top: 20px;
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+        }
+
+        .btn {
+            background: var(--primary); color: white; border: none;
+            padding: 12px 24px; font-size: 1rem; font-weight: 600;
+            border-radius: 8px; cursor: pointer; transition: 0.2s;
+        }
+        .btn:hover { background: var(--primary-hover); }
+        .btn:disabled { background: #475569; cursor: not-allowed; }
+        
+        .btn-clear { background: var(--danger); }
+        .btn-clear:hover { background: var(--danger-hover); }
+        
+        .btn-undo { background: #f59e0b; }
+        .btn-undo:hover { background: #d97706; }
+
+        .status { margin-top: 15px; color: #a7f3d0; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Xóa Logo Tương Tác</h1>
+        <p>Chọn 1 thư mục hoặc nhiều ảnh. Sau đó khoanh vùng logo trên ảnh mẫu, hệ thống sẽ áp dụng xóa vùng đó cho toàn bộ ảnh!</p>
+
+        <div style="display: flex; gap: 15px; margin-bottom: 20px;">
+            <div class="drop-zone" id="drop-zone-files" style="flex: 1; margin: 0;">
+                <i style="font-style: normal;">🖼️</i>
+                <span>Click chọn Ảnh lẻ</span>
+                <input type="file" id="file-input" multiple accept="image/*" style="display:none">
+            </div>
+            <div class="drop-zone" id="drop-zone-folder" style="flex: 1; margin: 0;">
+                <i style="font-style: normal;">📁</i>
+                <span>Click chọn Thư mục</span>
+                <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none">
+            </div>
+        </div>
+
+        <div id="file-list" style="margin-bottom:10px; color:#cbd5e1;"></div>
+
+        <div class="editor-section" id="editor-section">
+            <p style="color:#fcd34d;">(Dùng chuột vẽ các hình chữ nhật bao quanh logo cần xóa. Có thể vẽ nhiều vùng)</p>
+            <div class="canvas-container">
+                <canvas id="canvas"></canvas>
+            </div>
+            <div class="controls">
+                <button class="btn btn-clear" id="clear-btn">Xóa tất cả</button>
+                <button class="btn btn-undo" id="undo-btn">Hoàn tác (Undo)</button>
+                <button class="btn" id="upload-btn">🚀 Áp dụng & Tải ảnh về</button>
+            </div>
+            <div class="status" id="status"></div>
+        </div>
+    </div>
+
+    <script>
+        const fileInput = document.getElementById('file-input');
+        const folderInput = document.getElementById('folder-input');
+        const dropZoneFiles = document.getElementById('drop-zone-files');
+        const dropZoneFolder = document.getElementById('drop-zone-folder');
+        const fileList = document.getElementById('file-list');
+        const editorSection = document.getElementById('editor-section');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const clearBtn = document.getElementById('clear-btn');
+        const undoBtn = document.getElementById('undo-btn');
+        const uploadBtn = document.getElementById('upload-btn');
+        const statusEl = document.getElementById('status');
+
+        let selectedFiles = [];
+        let imageObj = new Image();
+        let regions = [];
+        
+        let isDrawing = false;
+        let startX, startY;
+        let scale = 1; // Tỉ lệ giữa ảnh gốc và ảnh hiển thị trên web
+
+        // UI Interactions
+        dropZoneFiles.onclick = () => fileInput.click();
+        dropZoneFolder.onclick = () => folderInput.click();
+        
+        const handleFileSelect = (e) => {
+            selectedFiles = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
+            if (selectedFiles.length > 0) {
+                fileList.innerHTML = `Đã chọn <b>${selectedFiles.length}</b> ảnh.`;
+                loadPreview(selectedFiles[0]); // Lấy ảnh đầu tiên làm preview
+            }
+        };
+
+        fileInput.addEventListener('change', handleFileSelect);
+        folderInput.addEventListener('change', handleFileSelect);
+
+        function loadPreview(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                imageObj.src = e.target.result;
+                imageObj.onload = () => {
+                    canvas.width = imageObj.width;
+                    canvas.height = imageObj.height;
+                    
+                    // Lấy mặc định tọa độ từ coords.txt
+                    const logo_width = 59;
+                    const logo_height = 57;
+                    const margin_right = 68;
+                    const margin_bottom = 68;
+                    
+                    const defaultX = imageObj.width - margin_right - logo_width;
+                    const defaultY = imageObj.height - margin_bottom - logo_height;
+                    
+                    // Đặt vùng chọn mặc định
+                    regions = [{
+                        x: defaultX,
+                        y: defaultY,
+                        w: logo_width,
+                        h: logo_height
+                    }];
+                    
+                    redraw();
+                    editorSection.style.display = 'block';
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function redraw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(imageObj, 0, 0);
+            
+            // Vẽ các vùng đã chọn (màu đỏ bán trong suốt)
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.4)';
+            ctx.strokeStyle = '#ef4444';
+            ctx.lineWidth = 2;
+            regions.forEach(r => {
+                ctx.fillRect(r.x, r.y, r.w, r.h);
+                ctx.strokeRect(r.x, r.y, r.w, r.h);
+            });
+        }
+
+        // Bắt sự kiện chuột trên Canvas
+        function getMousePos(evt) {
+            const rect = canvas.getBoundingClientRect();
+            // Tính lại tỉ lệ vì css giới hạn max-width: 100%
+            scale = canvas.width / rect.width;
+            return {
+                x: (evt.clientX - rect.left) * scale,
+                y: (evt.clientY - rect.top) * scale
+            };
+        }
+
+        canvas.addEventListener('mousedown', (e) => {
+            isDrawing = true;
+            const pos = getMousePos(e);
+            startX = pos.x;
+            startY = pos.y;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (!isDrawing) return;
+            const pos = getMousePos(e);
+            redraw();
+            // Vẽ preview khung đang kéo
+            ctx.fillStyle = 'rgba(56, 189, 248, 0.4)';
+            ctx.strokeStyle = '#38bdf8';
+            ctx.fillRect(startX, startY, pos.x - startX, pos.y - startY);
+            ctx.strokeRect(startX, startY, pos.x - startX, pos.y - startY);
+        });
+
+        canvas.addEventListener('mouseup', (e) => {
+            if (!isDrawing) return;
+            isDrawing = false;
+            const pos = getMousePos(e);
+            const w = pos.x - startX;
+            const h = pos.y - startY;
+            
+            // Nếu người dùng chỉ click nhầm thì bỏ qua
+            if (Math.abs(w) > 5 && Math.abs(h) > 5) {
+                // Đưa vào mảng (đảm bảo w, h luôn dương)
+                regions.push({
+                    x: w > 0 ? startX : pos.x,
+                    y: h > 0 ? startY : pos.y,
+                    w: Math.abs(w),
+                    h: Math.abs(h)
+                });
+            }
+            redraw();
+        });
+
+        clearBtn.onclick = () => {
+            regions = [];
+            redraw();
+        };
+
+        undoBtn.onclick = () => {
+            if (regions.length > 0) {
+                regions.pop();
+                redraw();
+            }
+        };
+
+        // Gửi dữ liệu lên API
+        uploadBtn.onclick = async () => {
+            if (selectedFiles.length === 0) return;
+            
+            uploadBtn.disabled = true;
+            statusEl.style.color = '#fcd34d';
+            statusEl.innerText = 'Đang xử lý, vui lòng không tắt trang...';
+
+            const formData = new FormData();
+            selectedFiles.forEach(f => formData.append('files', f));
+            // Gửi chuỗi JSON các vùng chọn
+            formData.append('regions', JSON.stringify(regions));
+
+            try {
+                const res = await fetch('/upload', { method: 'POST', body: formData });
+                if (!res.ok) throw new Error('Failed');
+
+                const blob = await res.blob();
+                const url = window.URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'images_cleaned.zip';
+                document.body.appendChild(a);
+                a.click();
+                
+                statusEl.style.color = '#34d399';
+                statusEl.innerText = '✅ Xử lý thành công! Đã tải file ZIP.';
+            } catch (err) {
+                console.error(err);
+                statusEl.style.color = '#ef4444';
+                statusEl.innerText = '❌ Có lỗi xảy ra!';
+            } finally {
+                uploadBtn.disabled = false;
+            }
+        };
+    </script>
+</body>
+</html>
