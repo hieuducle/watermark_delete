@@ -92,13 +92,48 @@
         <div style="display: flex; gap: 15px; margin-bottom: 20px;">
             <div class="drop-zone" id="drop-zone-files" style="flex: 1; margin: 0;">
                 <i style="font-style: normal;">🖼️</i>
-                <span>Click chọn Ảnh lẻ</span>
-                <input type="file" id="file-input" multiple accept="image/*" style="display:none">
+                <span>Click chọn Tệp (Ảnh/Video)</span>
+                <input type="file" id="file-input" multiple accept="image/*,video/*" style="display:none">
             </div>
             <div class="drop-zone" id="drop-zone-folder" style="flex: 1; margin: 0;">
                 <i style="font-style: normal;">📁</i>
                 <span>Click chọn Thư mục</span>
                 <input type="file" id="folder-input" webkitdirectory directory multiple style="display:none">
+            </div>
+        </div>
+
+        <div style="margin-bottom: 15px; text-align: left; background: rgba(255,255,255,0.05); padding: 10px 15px; border-radius: 8px;">
+            <span style="font-weight: 600; color: #fbbf24; display: block; margin-bottom: 8px;">Cấu hình Xóa Logo:</span>
+            
+            <div style="margin-bottom: 15px;">
+                <span style="color: #cbd5e1; font-size: 0.9rem; display: block; margin-bottom: 5px;">1. Chọn Thuật Toán (Engine):</span>
+                <div style="display: flex; gap: 20px;">
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                        <input type="radio" name="engine-mode" value="opencv" checked style="width: 16px; height: 16px; accent-color: var(--primary);">
+                        OpenCV (Truyền thống - CPU)
+                    </label>
+                    <label style="cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                        <input type="radio" name="engine-mode" value="lama" style="width: 16px; height: 16px; accent-color: var(--primary);">
+                        AI LaMa (Nét căng - Cần GPU)
+                    </label>
+                </div>
+            </div>
+
+            <div>
+                <span style="color: #cbd5e1; font-size: 0.9rem; display: block; margin-bottom: 5px;">2. Chọn Tọa độ Logo (Nếu có):</span>
+                <div style="display: flex; gap: 20px;">
+                <label style="cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                    <input type="radio" name="logo-mode" value="default" checked style="width: 16px; height: 16px; accent-color: var(--primary);">
+                    Mặc định (Cũ)
+                </label>
+                <label style="cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                    <input type="radio" name="logo-mode" value="three" style="width: 16px; height: 16px; accent-color: var(--primary);">
+                    3 Logo
+                </label>
+                <label style="cursor: pointer; display: flex; align-items: center; gap: 5px;">
+                    <input type="radio" name="logo-mode" value="one-new" style="width: 16px; height: 16px; accent-color: var(--primary);">
+                    1 Logo (Mới)
+                </label>
             </div>
         </div>
 
@@ -109,13 +144,16 @@
             <div class="canvas-container">
                 <canvas id="canvas"></canvas>
             </div>
+            <input type="range" id="video-slider" min="0" value="0" step="0.1" style="display:none; width: 100%; margin-top: 15px; cursor: pointer;">
             <div class="controls">
                 <button class="btn btn-clear" id="clear-btn">Xóa tất cả</button>
                 <button class="btn btn-undo" id="undo-btn">Hoàn tác (Undo)</button>
+                <button class="btn btn-undo" id="copy-coords-btn" style="background: #6366f1;">Lấy Tọa Độ</button>
                 <button class="btn" id="upload-btn">🚀 Áp dụng & Tải ảnh về</button>
             </div>
             <div class="status" id="status"></div>
         </div>
+        <video id="video-player" style="display:none;" muted playsinline></video>
     </div>
 
     <script>
@@ -131,10 +169,22 @@
         const undoBtn = document.getElementById('undo-btn');
         const uploadBtn = document.getElementById('upload-btn');
         const statusEl = document.getElementById('status');
+        const logoModeRadios = document.querySelectorAll('input[name="logo-mode"]');
+        const copyCoordsBtn = document.getElementById('copy-coords-btn');
+        const videoSlider = document.getElementById('video-slider');
+        const videoPlayer = document.getElementById('video-player');
+
+        function getSelectedMode() {
+            for (const radio of logoModeRadios) {
+                if (radio.checked) return radio.value;
+            }
+            return 'default';
+        }
 
         let selectedFiles = [];
         let imageObj = new Image();
         let regions = [];
+        let isVideoMode = false;
         
         let isDrawing = false;
         let startX, startY;
@@ -145,51 +195,78 @@
         dropZoneFolder.onclick = () => folderInput.click();
         
         const handleFileSelect = (e) => {
-            selectedFiles = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
+            selectedFiles = Array.from(e.target.files).filter(f => f.type.startsWith('image/') || f.type.startsWith('video/'));
             if (selectedFiles.length > 0) {
-                fileList.innerHTML = `Đã chọn <b>${selectedFiles.length}</b> ảnh.`;
-                loadPreview(selectedFiles[0]); // Lấy ảnh đầu tiên làm preview
+                fileList.innerHTML = `Đã chọn <b>${selectedFiles.length}</b> tệp.`;
+                loadPreview(selectedFiles[0]);
             }
         };
 
         fileInput.addEventListener('change', handleFileSelect);
         folderInput.addEventListener('change', handleFileSelect);
 
+        function setupRegions(imgW, imgH) {
+            const logo_width = 59;
+            const logo_height = 57;
+            const margin_right = 68;
+            const margin_bottom = 68;
+            const defaultX = imgW - margin_right - logo_width;
+            const defaultY = imgH - margin_bottom - logo_height;
+            
+            const mode = getSelectedMode();
+            if (mode === 'three') {
+                regions = [
+                    { x: imgW - 94.03762667366095 - 50.51609079637433, y: imgH - 91.65754459119466 - 54.40194393455715, w: 50.51609079637433, h: 54.40194393455715 },
+                    { x: imgW - 59.06494843001701 - 48.57316422728309, y: imgH - 62.51364605482479 - 54.40194393455704, w: 48.57316422728309, h: 54.40194393455704 },
+                    { x: imgW - 35.7498296009212 - 23.31511882909581, y: imgH - 41.14145379482022 - 23.315118829095923, w: 23.31511882909581, h: 23.315118829095923 }
+                ];
+            } else if (mode === 'one-new') {
+                regions = [
+                    { x: imgW - 69.22647944583969 - 55.938341715228034, y: imgH - 67.27036100566386 - 55.938341715228034, w: 55.938341715228034, h: 55.938341715228034 }
+                ];
+            } else {
+                regions = [{ x: defaultX, y: defaultY, w: logo_width, h: logo_height }];
+            }
+        }
+
         function loadPreview(file) {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                imageObj.src = e.target.result;
-                imageObj.onload = () => {
-                    canvas.width = imageObj.width;
-                    canvas.height = imageObj.height;
-                    
-                    // Lấy mặc định tọa độ từ coords.txt
-                    const logo_width = 59;
-                    const logo_height = 57;
-                    const margin_right = 68;
-                    const margin_bottom = 68;
-                    
-                    const defaultX = imageObj.width - margin_right - logo_width;
-                    const defaultY = imageObj.height - margin_bottom - logo_height;
-                    
-                    // Đặt vùng chọn mặc định
-                    regions = [{
-                        x: defaultX,
-                        y: defaultY,
-                        w: logo_width,
-                        h: logo_height
-                    }];
-                    
-                    redraw();
+            isVideoMode = file.type.startsWith('video/');
+            if (isVideoMode) {
+                videoSlider.style.display = 'block';
+                videoPlayer.src = URL.createObjectURL(file);
+                videoPlayer.onloadedmetadata = () => {
+                    canvas.width = videoPlayer.videoWidth;
+                    canvas.height = videoPlayer.videoHeight;
+                    videoSlider.max = videoPlayer.duration;
+                    setupRegions(canvas.width, canvas.height);
+                    // Seek tới frame đầu tiên
+                    videoPlayer.currentTime = 0;
                     editorSection.style.display = 'block';
                 };
-            };
-            reader.readAsDataURL(file);
+            } else {
+                videoSlider.style.display = 'none';
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    imageObj.src = e.target.result;
+                    imageObj.onload = () => {
+                        canvas.width = imageObj.width;
+                        canvas.height = imageObj.height;
+                        setupRegions(canvas.width, canvas.height);
+                        redraw();
+                        editorSection.style.display = 'block';
+                    };
+                };
+                reader.readAsDataURL(file);
+            }
         }
 
         function redraw() {
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(imageObj, 0, 0);
+            if (isVideoMode) {
+                ctx.drawImage(videoPlayer, 0, 0, canvas.width, canvas.height);
+            } else {
+                ctx.drawImage(imageObj, 0, 0);
+            }
             
             // Vẽ các vùng đã chọn (màu đỏ bán trong suốt)
             ctx.fillStyle = 'rgba(239, 68, 68, 0.4)';
@@ -262,6 +339,47 @@
             }
         };
 
+        videoSlider.addEventListener('input', (e) => {
+            videoPlayer.currentTime = e.target.value;
+        });
+
+        videoPlayer.addEventListener('seeked', () => {
+            redraw();
+        });
+
+        if (copyCoordsBtn) {
+            copyCoordsBtn.onclick = () => {
+                const mode = getSelectedMode();
+                if (mode === 'three' && regions.length !== 3) {
+                    alert(`Vui lòng khoanh đúng 3 vùng (hiện tại có ${regions.length} vùng). Sau đó mới copy tọa độ nhé.`);
+                    return;
+                }
+                if (mode === 'one-new' && regions.length !== 1) {
+                    alert(`Vui lòng khoanh đúng 1 vùng (hiện tại có ${regions.length} vùng). Sau đó mới copy tọa độ nhé.`);
+                    return;
+                }
+                let coordsText = "[\n";
+                regions.forEach(r => {
+                    const margin_right = canvas.width - (r.x + r.w);
+                    const margin_bottom = canvas.height - (r.y + r.h);
+                    coordsText += `  { x: ${r.x}, y: ${r.y}, w: ${r.w}, h: ${r.h}, margin_right: ${margin_right}, margin_bottom: ${margin_bottom} },\n`;
+                });
+                coordsText += "]";
+                navigator.clipboard.writeText(coordsText).then(() => {
+                    alert("Đã copy tọa độ vào bộ nhớ tạm! Bạn ra ngoài chat dán (Ctrl+V) gửi cho tôi để tôi cài cứng vào chức năng này nhé.");
+                });
+            };
+        }
+
+        logoModeRadios.forEach(radio => {
+            radio.addEventListener('change', () => {
+                if (isVideoMode ? videoPlayer.src : imageObj.src) {
+                    setupRegions(canvas.width, canvas.height);
+                    redraw();
+                }
+            });
+        });
+
         // Gửi dữ liệu lên API
         uploadBtn.onclick = async () => {
             if (selectedFiles.length === 0) return;
@@ -274,6 +392,13 @@
             selectedFiles.forEach(f => formData.append('files', f));
             // Gửi chuỗi JSON các vùng chọn
             formData.append('regions', JSON.stringify(regions));
+            
+            const engineModeRadios = document.querySelectorAll('input[name="engine-mode"]');
+            let engine = 'opencv';
+            for (const radio of engineModeRadios) {
+                if (radio.checked) engine = radio.value;
+            }
+            formData.append('engine', engine);
 
             try {
                 const res = await fetch('/upload', { method: 'POST', body: formData });
